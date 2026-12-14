@@ -29,6 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.core.database import init_db
+from app.api.v1.router import api_router
 
 
 @asynccontextmanager
@@ -70,6 +71,13 @@ app.add_middleware(
     allow_methods=["*"],        # 允许所有 HTTP 方法
     allow_headers=["*"],        # 允许所有请求头
 )
+
+# ---------------------------------------------------------------------------
+# 挂载业务路由
+# ---------------------------------------------------------------------------
+# 所有业务接口统一以 /api/v1 为前缀（由 router.py 定义）。
+# 目前仅挂载认证模块，后续菜品、订单模块会追加到 router.py 中。
+app.include_router(api_router)
 
 
 # ---------------------------------------------------------------------------

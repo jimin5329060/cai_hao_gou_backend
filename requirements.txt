@@ -26,3 +26,11 @@ aiosqlite>=0.19
 aiomysql>=0.2
 # Alembic：数据库表结构迁移工具
 alembic>=1.13
+
+# --- 认证与安全 ---
+# bcrypt：密码哈希（直接使用，避免 passlib 在新版 Python 上的兼容问题）
+bcrypt>=4.1
+# PyJWT：JWT 签发与校验
+PyJWT>=2.8
+# python-multipart：FastAPI 解析表单/文件上传所需
+python-multipart>=0.0.9

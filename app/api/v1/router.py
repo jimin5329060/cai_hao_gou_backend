@@ -1,0 +1,23 @@
+"""
+路由聚合模块
+============
+
+职责：
+    把各业务模块的路由统一挂到 /api/v1 前缀下，供 main.py 一次性注册。
+    后续新增模块（菜品、订单等）时，只需在这里 import 并 include 即可。
+"""
+
+from fastapi import APIRouter
+
+from app.api.v1 import auth
+
+# v1 版本总路由，统一前缀 /api/v1
+api_router = APIRouter(prefix="/api/v1")
+
+# 认证模块
+api_router.include_router(auth.router)
+
+# 后续模块在此追加，例如：
+# from app.api.v1 import user_dishes, user_orders, admin_dishes, admin_orders
+# api_router.include_router(user_dishes.router)
+# ...

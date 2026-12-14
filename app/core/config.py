@@ -44,6 +44,16 @@ class Settings(BaseSettings):
     # - 生产环境：mysql+aiomysql://用户:密码@主机:端口/库名
     DATABASE_URL: str = "sqlite+aiosqlite:///./changhaogou.db"
 
+    # ---------- JWT 认证配置 ----------
+    # 签发/校验 Token 使用的密钥。
+    # 生产环境务必通过环境变量注入一个足够长（>=32字节）的随机字符串，
+    # 切勿使用默认值，否则任何拿到源码的人都能伪造 token。
+    JWT_SECRET: str = "change-me-to-a-long-random-secret-at-least-32-bytes"
+    # 加密算法，HS256 为对称加密，简单够用
+    JWT_ALGORITHM: str = "HS256"
+    # Token 有效期（分钟）：默认 7 天，避免用户频繁重新登录
+    JWT_EXPIRE_MINUTES: int = 60 * 24 * 7
+
 
 # 全局唯一的配置实例。
 # 其他模块通过 `from app.core.config import settings` 使用，
