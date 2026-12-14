@@ -45,12 +45,30 @@ def _tls_context() -> ssl.SSLContext | None:
     """
     根据配置构造 TLS 上下文。
 
+    优先级：
+        1. 未开启 TLS -> None（不加密连接）
+        2. MQTT_TLS_INSECURE=True -> 跳过证书校验（仅本地调试用，勿用于生产）
+        3. 配置了 MQTT_CA_FILE -> 用 EMQX 提供的 CA 证书做正规校验
+        4. 否则 -> 使用系统默认信任库
+
     Returns:
-        ssl.SSLContext | None: 开启 TLS 时返回默认上下文，否则返回 None
+        ssl.SSLContext | None: TLS 上下文或 None
     """
-    if settings.MQTT_TLS:
-        return ssl.create_default_context()
-    return None
+    if not settings.MQTT_TLS:
+        return None
+
+    # 临时调试：跳过校验（会有中间人风险，仅开发期排查用）
+    if settings.MQTT_TLS_INSECURE:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+
+    # 指定了 CA 证书：在系统信任库基础上额外信任该 CA（EMQX Serverless 需要）
+    if settings.MQTT_CA_FILE:
+        return ssl.create_default_context(cafile=settings.MQTT_CA_FILE)
+
+    return ssl.create_default_context()
 
 
 async def publish(topic: str, payload: dict[str, Any]) -> bool:

@@ -90,6 +90,12 @@ class Settings(BaseSettings):
     MQTT_TOPIC_PREFIX: str = "changhaogou"
     # 服务质量：1 表示至少送达一次，兼顾可靠与性能
     MQTT_QOS: int = 1
+    # EMQX 提供的 CA 证书文件路径（用于正规校验服务端证书）。
+    # 从 EMQX 部署概览页「下载 CA 证书」获取，放到 backend/certs/ 下，
+    # 例如填 certs/emqx_ca.pem。留空则用系统默认信任库。
+    MQTT_CA_FILE: str = ""
+    # 是否跳过 TLS 证书校验：仅供本地临时调试，切勿在生产开启
+    MQTT_TLS_INSECURE: bool = False
 
 
 # 全局唯一的配置实例。
