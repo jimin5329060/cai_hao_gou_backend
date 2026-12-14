@@ -1,0 +1,28 @@
+# ============================================================
+# 菜好购后端依赖清单
+# 安装命令：pip install -r requirements.txt
+# 说明：版本号采用下限约束（>=），便于后续安全更新
+# ============================================================
+
+# --- Web 框架与服务器 ---
+# FastAPI：高性能异步 Web 框架，自动生成 OpenAPI 接口文档
+fastapi>=0.110
+# Uvicorn：ASGI 服务器，standard 额外含性能加速依赖
+uvicorn[standard]>=0.27
+
+# --- 数据校验与配置 ---
+# Pydantic v2：基于类型注解的数据校验，FastAPI 的请求/响应模型基础
+pydantic>=2.6
+# pydantic-settings：从 .env 环境变量读取配置
+pydantic-settings>=2.2
+
+# --- 数据库 ORM ---
+# SQLAlchemy 2.0：ORM 框架，此处使用其异步（async）能力
+# 带 [asyncio] 会一并安装异步所需的 greenlet，避免运行时报缺少 greenlet
+SQLAlchemy[asyncio]>=2.0
+# aiosqlite：SQLite 的异步驱动，用于本地开发
+aiosqlite>=0.19
+# aiomysql：MySQL 的异步驱动，用于生产环境
+aiomysql>=0.2
+# Alembic：数据库表结构迁移工具
+alembic>=1.13

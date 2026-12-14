@@ -1,0 +1,108 @@
+"""
+数据库模块
+==========
+
+职责：
+    1. 创建异步数据库引擎（engine）
+    2. 创建异步会话工厂（AsyncSessionLocal）
+    3. 声明 ORM 基类（Base），供所有数据模型继承
+    4. 提供 get_db 依赖，供 FastAPI 接口注入数据库会话
+    5. 提供 init_db，在应用启动时自动建表（仅用于开发初期）
+
+设计说明：
+    - 采用 SQLAlchemy 2.0 的异步 API，与 FastAPI 的异步特性一致。
+    - 使用 async_sessionmaker 创建会话工厂，每次请求新建一个会话，用完即关，
+      避免连接泄漏。
+    - expire_on_commit=False：提交后对象属性不会过期，
+      这样在 commit 之后仍可安全访问对象字段（如返回新增记录的 id）。
+"""
+
+# AsyncGenerator：用于标注"异步生成器"类型，get_db 是一个异步生成器函数
+from collections.abc import AsyncGenerator
+
+# SQLAlchemy 异步相关组件
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,           # 异步会话类型
+    async_sessionmaker,     # 异步会话工厂
+    create_async_engine,    # 创建异步引擎
+)
+from sqlalchemy.orm import DeclarativeBase
+
+# 导入全局配置
+from app.core.config import settings
+
+# ---------------------------------------------------------------------------
+# 1. 创建异步数据库引擎
+# ---------------------------------------------------------------------------
+# engine 是 SQLAlchemy 的核心，负责管理连接池和与数据库的底层通信。
+# echo=settings.DEBUG：调试模式下打印执行的 SQL 语句，方便开发期观察。
+engine = create_async_engine(settings.DATABASE_URL, echo=settings.DEBUG)
+
+# ---------------------------------------------------------------------------
+# 2. 创建异步会话工厂
+# ---------------------------------------------------------------------------
+# 会话（Session）代表一次数据库操作的事务上下文。
+# 每次请求通过工厂创建一个新的会话，请求结束后关闭。
+# expire_on_commit=False 的作用见模块顶部说明。
+AsyncSessionLocal = async_sessionmaker(
+    bind=engine,
+    expire_on_commit=False,
+)
+
+
+# ---------------------------------------------------------------------------
+# 3. 声明 ORM 基类
+# ---------------------------------------------------------------------------
+# 所有数据模型（如后续的 User、Dish、Order）都继承这个 Base，
+# SQLAlchemy 通过它收集所有表结构信息，用于建表和迁移。
+class Base(DeclarativeBase):
+    """ORM 声明式基类，所有数据模型类的父类。"""
+
+    pass
+
+
+# ---------------------------------------------------------------------------
+# 4. 供 FastAPI 依赖注入使用的会话获取函数
+# ---------------------------------------------------------------------------
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    """
+    获取一个数据库会话，供接口函数通过 Depends(get_db) 注入。
+
+    这是一个异步生成器函数：
+    - yield 之前：创建会话并交给调用方使用
+    - yield 之后：调用方用完后，自动关闭会话（即使中途发生异常也会执行清理）
+
+    Yields:
+        AsyncSession: 本次请求的数据库会话实例
+    """
+    # 使用 async with 上下文管理器，确保会话在使用完毕后被正确关闭
+    async with AsyncSessionLocal() as session:
+        yield session
+
+
+# ---------------------------------------------------------------------------
+# 5. 应用启动时初始化数据库表
+# ---------------------------------------------------------------------------
+async def init_db() -> None:
+    """
+    根据已定义的数据模型，在数据库中创建所有尚不存在的表。
+
+    注意：
+    - 这是开发初期的简易建表方式，适合快速验证。
+    - 后期表结构变更应使用 Alembic 迁移工具，避免直接改表造成数据丢失。
+    - create_all 只会创建"不存在的表"，不会修改已存在的表结构。
+
+    实现要点：
+    - 必须先导入所有模型模块，SQLAlchemy 才能知道要创建哪些表；
+      这里用 `import ...  # noqa: F401` 导入模块本身（暂不直接使用其符号）。
+    - 通过 conn.run_sync 把同步的 create_all 适配到异步连接上执行。
+    """
+    # 导入所有模型，确保它们注册到 Base.metadata 中
+    # 目前模型尚未创建，随后续功能逐步补充导入
+    # import app.models.user   # noqa: F401
+    # import app.models.dish   # noqa: F401
+    # import app.models.order  # noqa: F401
+
+    # 在异步连接上以同步方式执行建表操作
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
