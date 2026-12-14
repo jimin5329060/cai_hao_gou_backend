@@ -54,6 +54,43 @@ class Settings(BaseSettings):
     # Token 有效期（分钟）：默认 7 天，避免用户频繁重新登录
     JWT_EXPIRE_MINUTES: int = 60 * 24 * 7
 
+    # ---------- 对象存储配置（MinIO / COS / OSS 均兼容 S3 协议） ----------
+    # 存储服务地址（endpoint），例如：
+    # - 自建 MinIO：http://134.175.61.58:9000
+    # - 腾讯云 COS：https://cos.ap-guangzhou.myqcloud.com
+    OSS_ENDPOINT: str = "http://134.175.61.58:9000"
+    # 存储桶名称
+    OSS_BUCKET: str = "changhaogou"
+    # 访问密钥（MinIO 的账号 / COS 的 SecretId）
+    OSS_ACCESS_KEY: str = "changhaogou"
+    # 访问密钥（MinIO 的密码 / COS 的 SecretKey）
+    OSS_SECRET_KEY: str = ""
+    # 地域：MinIO 一般填 us-east-1；COS 填实际地域如 ap-guangzhou
+    OSS_REGION: str = "us-east-1"
+    # 是否使用 path-style 寻址：MinIO 需要 True；云厂商 COS/OSS 通常 False
+    OSS_USE_PATH_STYLE: bool = True
+    # 图片对外可访问的基础地址（用于拼接返回给前端的图片 URL）
+    # MinIO 示例：http://134.175.61.58:9000/changhaogou
+    OSS_PUBLIC_BASE_URL: str = "http://134.175.61.58:9000/changhaogou"
+
+    # ---------- MQTT 配置（云服务，用于菜品变更/订单状态通知） ----------
+    # 总开关：未配置 MQTT 云服务前设为 False，上架/改状态将跳过消息发布，
+    # 不影响业务主流程；配置好云 MQTT 后设为 True 即可启用。
+    MQTT_ENABLED: bool = False
+    # 云 MQTT broker 地址（如 EMQX Cloud / 阿里云 MQTT 提供的接入点）
+    MQTT_HOST: str = ""
+    # 端口：TLS 常用 8883，非 TLS 用 1883
+    MQTT_PORT: int = 8883
+    # 是否启用 TLS（云服务一般要求 True）
+    MQTT_TLS: bool = True
+    # MQTT 账号密码（云服务控制台创建）
+    MQTT_USERNAME: str = ""
+    MQTT_PASSWORD: str = ""
+    # 主题前缀，便于同一 broker 上多项目隔离
+    MQTT_TOPIC_PREFIX: str = "changhaogou"
+    # 服务质量：1 表示至少送达一次，兼顾可靠与性能
+    MQTT_QOS: int = 1
+
 
 # 全局唯一的配置实例。
 # 其他模块通过 `from app.core.config import settings` 使用，

@@ -34,3 +34,9 @@ bcrypt>=4.1
 PyJWT>=2.8
 # python-multipart：FastAPI 解析表单/文件上传所需
 python-multipart>=0.0.9
+
+# --- 对象存储与消息 ---
+# boto3：S3 兼容客户端，用于上传图片到 MinIO / COS / OSS
+boto3>=1.34
+# aiomqtt：异步 MQTT 客户端，用于发布菜品变更/订单状态通知
+aiomqtt>=2.0
