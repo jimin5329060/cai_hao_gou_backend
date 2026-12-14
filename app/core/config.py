@@ -7,6 +7,7 @@
     1. 系统环境变量（最高优先级，生产环境常用这种方式注入）
     2. .env 文件（本地开发使用，由 pydantic-settings 自动加载）
     3. 类中定义的默认值（最低优先级）
+    4.test
 
 设计说明：
     使用 pydantic-settings 的 BaseSettings，它能自动把环境变量映射到类字段，

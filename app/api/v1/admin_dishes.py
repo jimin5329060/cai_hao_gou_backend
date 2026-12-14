@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 # 整个路由挂管理员鉴权依赖：未登录或非管理员直接 401/403
 router = APIRouter(
     prefix="/admin/dishes",
-    tags=["管理端-菜品"],
+    tags=["管理端-菜品1"],
     dependencies=[Depends(get_current_admin)],
 )
 
