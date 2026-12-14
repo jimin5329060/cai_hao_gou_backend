@@ -101,6 +101,7 @@ async def init_db() -> None:
     # 每新增一个模型，都要在这里 import 一次，否则 create_all 不会建对应的表
     import app.models.user  # noqa: F401
     import app.models.dish  # noqa: F401
+    import app.models.order  # noqa: F401
 
     # 在异步连接上以同步方式执行建表操作
     async with engine.begin() as conn:

@@ -1,0 +1,92 @@
+"""
+订单数据模型
+============
+
+两张表：
+    orders       订单主表（一个订单一条记录）
+    order_items  订单明细表（一个订单包含多条菜品明细）
+
+设计要点：
+    - 订单项冗余保存 dish_name 与 unit_price（下单时的快照），
+      这样即使菜品后续改名/改价，历史订单展示的仍是下单时的信息。
+    - status 使用 6 态：PENDING/ACCEPTED/PREPARING/DELIVERING/COMPLETED/CANCELLED
+    - pay_status / payment_method 为支付占位字段：本期不接支付，
+      默认 UNPAID，后续接入支付时直接使用。
+"""
+
+from datetime import datetime
+
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database import Base
+
+
+class Order(Base):
+    """订单主表。"""
+
+    __tablename__ = "orders"
+
+    # 主键
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    # 下单用户 id，外键关联 users.id，加索引便于按用户查订单
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True
+    )
+
+    # 订单总金额（元）
+    total_amount: Mapped[float] = mapped_column(Float, nullable=False)
+
+    # 送达时间（用户选择的时段字符串，如 "2026-12-15 18:00-19:00"）
+    delivery_time: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    # 备注（可选）
+    remark: Mapped[str | None] = mapped_column(Text)
+
+    # 订单状态，默认待处理，加索引便于按状态筛选
+    status: Mapped[str] = mapped_column(String(20), default="PENDING", index=True)
+
+    # ---- 支付占位字段（本期不接支付）----
+    # 支付状态：UNPAID 未支付 / PAID 已支付 / REFUNDED 已退款
+    pay_status: Mapped[str] = mapped_column(String(20), default="UNPAID")
+    # 支付方式：可空，后续接入时存 wxpay/alipay 等
+    payment_method: Mapped[str | None] = mapped_column(String(20))
+
+    # 创建 / 更新时间
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    # 订单明细：级联删除，删除订单时一并删除明细
+    items: Mapped[list["OrderItem"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan"
+    )
+
+
+class OrderItem(Base):
+    """订单明细表（下单时对菜品的快照）。"""
+
+    __tablename__ = "order_items"
+
+    # 主键
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+
+    # 所属订单 id
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), nullable=False)
+
+    # 菜品 id（仅作引用，不做外键约束，避免菜品被删/下架影响历史订单）
+    dish_id: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    # 菜品名称快照（下单时的名称）
+    dish_name: Mapped[str] = mapped_column(String(100), nullable=False)
+
+    # 下单时的单价快照
+    unit_price: Mapped[float] = mapped_column(Float, nullable=False)
+
+    # 数量
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    # 反向引用订单
+    order: Mapped["Order"] = relationship(back_populates="items")

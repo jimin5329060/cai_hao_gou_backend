@@ -9,7 +9,13 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import admin_dishes, auth, user_dishes
+from app.api.v1 import (
+    admin_dishes,
+    admin_orders,
+    auth,
+    user_dishes,
+    user_orders,
+)
 
 # v1 版本总路由，统一前缀 /api/v1
 api_router = APIRouter(prefix="/api/v1")
@@ -20,8 +26,7 @@ api_router.include_router(auth.router)
 api_router.include_router(user_dishes.router)
 # 管理端菜品（上架/编辑/下架/上传）
 api_router.include_router(admin_dishes.router)
-
-# 后续模块在此追加，例如订单模块：
-# from app.api.v1 import user_orders, admin_orders
-# api_router.include_router(user_orders.router)
-# api_router.include_router(admin_orders.router)
+# 用户端订单（下单、我的订单）
+api_router.include_router(user_orders.router)
+# 管理端订单（列表、详情、改状态）
+api_router.include_router(admin_orders.router)
