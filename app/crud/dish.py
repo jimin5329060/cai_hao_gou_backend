@@ -11,6 +11,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.dish import Dish
 from app.schemas.dish import DishCreate, DishUpdate
 
+# 「斤」的固定换算：1 斤 = 500 克（中国大陆市斤标准）
+JIN_UNIT = "斤"
+JIN_WEIGHT_G = 500
+
+
+def _normalize_weight_g(unit: str, weight_g: int | None) -> int | None:
+    """
+    按售卖单位规范化每单位净含量（克）。
+
+    业务规则：
+        - 单位为「斤」时固定返回 500，因为 1 斤恒等于 500 克，
+          不允许出现「1 斤 = 300 克」这类自相矛盾的数据；
+        - 其他单位（份/盒/袋/把/个/瓶/箱等）按传入值保存，
+          None 表示未填写克重，App 端不展示克重信息。
+
+    Args:
+        unit: 售卖单位
+        weight_g: 调用方传入的净含量（克），可为空
+
+    Returns:
+        int | None: 规范化后的净含量（克）
+    """
+    if unit == JIN_UNIT:
+        return JIN_WEIGHT_G
+    return weight_g
+
 
 async def list_dishes(db: AsyncSession, only_active: bool = True) -> list[Dish]:
     """
@@ -57,7 +83,10 @@ async def create_dish(db: AsyncSession, payload: DishCreate) -> Dish:
     Returns:
         Dish: 新建并刷新后的菜品对象
     """
-    dish = Dish(**payload.model_dump())
+    data = payload.model_dump()
+    # 单位为「斤」时强制按 500 克落库，保证前端拿到的克重与单位一致
+    data["weight_g"] = _normalize_weight_g(data["unit"], data.get("weight_g"))
+    dish = Dish(**data)
     db.add(dish)
     await db.commit()
     await db.refresh(dish)
@@ -77,7 +106,23 @@ async def update_dish(db: AsyncSession, dish: Dish, payload: DishUpdate) -> Dish
         Dish: 更新后的菜品对象
     """
     # exclude_unset=True：只取客户端显式传入的字段，未传字段不覆盖
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    # 合并后的最终单位：本次传了 unit 就用新值，否则沿用数据库中的旧值
+    final_unit = updates.get("unit", dish.unit)
+
+    if final_unit == JIN_UNIT:
+        # 最终单位是「斤」：无论调用方是否传 weight_g，都固定为 500 克
+        updates["weight_g"] = JIN_WEIGHT_G
+    elif (
+        "unit" in updates
+        and dish.unit == JIN_UNIT
+        and "weight_g" not in updates
+    ):
+        # 从「斤」改成其他单位且未显式传 weight_g：清掉原先强制写入的 500g，
+        # 避免「改成份后还默认显示约 500g/份」造成误解
+        updates["weight_g"] = None
+
+    for field, value in updates.items():
         setattr(dish, field, value)
     await db.commit()
     await db.refresh(dish)

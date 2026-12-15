@@ -109,6 +109,41 @@ def _ensure_user_columns(sync_conn: Connection) -> None:
         sync_conn.execute(text("ALTER TABLE users ADD COLUMN avatar VARCHAR(500)"))
 
 
+def _ensure_dish_columns(sync_conn: Connection) -> None:
+    """
+    为已存在的 dishes 表补齐后续新增的字段（幂等）。
+
+    create_all 不会修改已有表结构，因此新增「售卖单位 / 净含量」后，
+    旧数据库需要补列：
+        - unit：售卖单位，非空，历史菜品统一回填默认值「份」；
+        - weight_g：每单位净含量（克），允许为空；
+        - 历史数据中单位为「斤」但未填克重的记录，统一回填 500 克。
+
+    重复执行不会报错，SQLite 与 MySQL 均适用。
+
+    Args:
+        sync_conn: SQLAlchemy 同步连接（由 conn.run_sync 提供）
+    """
+    inspector = inspect(sync_conn)
+    # 表尚不存在时交给 create_all 建表，这里直接跳过
+    if "dishes" not in inspector.get_table_names():
+        return
+    # 读取 dishes 表现有列名集合，便于判断是否缺少新字段
+    column_names = {column["name"] for column in inspector.get_columns("dishes")}
+    # 售卖单位：新增于「菜品单位与克重」功能，历史菜品默认按「份」售卖
+    if "unit" not in column_names:
+        sync_conn.execute(
+            text("ALTER TABLE dishes ADD COLUMN unit VARCHAR(10) NOT NULL DEFAULT '份'")
+        )
+    # 净含量（克）：新增于「菜品单位与克重」功能，允许为空
+    if "weight_g" not in column_names:
+        sync_conn.execute(text("ALTER TABLE dishes ADD COLUMN weight_g INTEGER"))
+    # 单位为「斤」的菜品固定 1 斤 = 500 克，补齐历史记录缺失的克重
+    sync_conn.execute(
+        text("UPDATE dishes SET weight_g = 500 WHERE unit = '斤' AND weight_g IS NULL")
+    )
+
+
 async def init_db() -> None:
     """
     根据已定义的数据模型，在数据库中创建所有尚不存在的表。
@@ -117,7 +152,8 @@ async def init_db() -> None:
     - 这是开发初期的简易建表方式，适合快速验证。
     - 后期表结构变更应使用 Alembic 迁移工具，避免直接改表造成数据丢失。
     - create_all 只会创建"不存在的表"，不会修改已存在的表结构；
-      因此建表后额外调用 [_ensure_user_columns] 为旧库幂等补齐新增列。
+      因此建表后额外调用 [_ensure_user_columns] 与 [_ensure_dish_columns]
+      为旧库幂等补齐新增列。
 
     实现要点：
     - 必须先导入所有模型模块，SQLAlchemy 才能知道要创建哪些表；
@@ -135,3 +171,4 @@ async def init_db() -> None:
         await conn.run_sync(Base.metadata.create_all)
         # 为旧版本已存在的表补齐新增字段（幂等）
         await conn.run_sync(_ensure_user_columns)
+        await conn.run_sync(_ensure_dish_columns)

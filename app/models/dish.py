@@ -9,6 +9,8 @@
     name        菜品名称
     image       菜品图片 URL（存在对象存储里，这里只存访问地址）
     price       价格（元，float；生产可改 Decimal 或分为单位更精确）
+    unit        售卖单位（如 份/斤/盒/袋，默认「份」）
+    weight_g    每单位净含量（克，可空；单位为「斤」时固定 500）
     category    分类（可选，如 蔬菜/水果/肉类）
     description 描述（可选）
     stock       库存（可选；本期下单不做库存锁定，仅做展示）
@@ -41,6 +43,16 @@ class Dish(Base):
 
     # 价格（元）
     price: Mapped[float] = mapped_column(Float, nullable=False)
+
+    # 售卖单位：管理端在价格左侧选择（份/斤/盒/袋/把/个/瓶/箱等），默认「份」
+    # server_default 用于旧库 ALTER TABLE 补列时给历史数据回填默认值
+    unit: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="份", server_default="份"
+    )
+
+    # 每单位净含量（克）：用于告诉用户「一份/一斤大约多少克」
+    # 可空（如按瓶/个售卖不标克重）；单位为「斤」时由 CRUD 固定写入 500
+    weight_g: Mapped[int | None] = mapped_column(Integer)
 
     # 分类，加索引便于按分类筛选
     category: Mapped[str | None] = mapped_column(String(50), index=True)
