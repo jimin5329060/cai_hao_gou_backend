@@ -79,3 +79,39 @@ async def create_user(
     # 提交后刷新，拿到数据库生成的 id、created_at 等字段
     await db.refresh(user)
     return user
+
+
+async def update_nickname(db: AsyncSession, user: User, nickname: str) -> User:
+    """
+    更新用户昵称并落库。
+
+    Args:
+        db: 数据库会话
+        user: 已从数据库查出的用户 ORM 对象（由鉴权依赖提供）
+        nickname: 已经过去除首尾空白的昵称
+
+    Returns:
+        User: 更新并刷新后的用户对象
+    """
+    user.nickname = nickname
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+async def update_avatar(db: AsyncSession, user: User, avatar: str) -> User:
+    """
+    更新用户头像地址并落库。
+
+    Args:
+        db: 数据库会话
+        user: 已从数据库查出的用户 ORM 对象（由鉴权依赖提供）
+        avatar: 对象存储返回的头像公开访问 URL
+
+    Returns:
+        User: 更新并刷新后的用户对象
+    """
+    user.avatar = avatar
+    await db.commit()
+    await db.refresh(user)
+    return user

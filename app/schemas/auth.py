@@ -41,6 +41,13 @@ class TokenOut(BaseModel):
     token_type: str = Field(default="bearer", description="令牌类型，固定 bearer")
 
 
+class ProfileUpdateIn(BaseModel):
+    """修改当前用户个人资料的请求体。"""
+
+    # 昵称：必填，去除首尾空白后长度 1~50 个字符（与数据库 nickname 字段上限一致）
+    nickname: str = Field(min_length=1, max_length=50, description="昵称")
+
+
 class UserOut(BaseModel):
     """
     用户信息返回体（不含密码哈希）。
@@ -54,4 +61,5 @@ class UserOut(BaseModel):
     id: int
     phone: str
     nickname: str | None
+    avatar: str | None = None
     role: str

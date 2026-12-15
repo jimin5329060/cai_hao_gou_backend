@@ -20,6 +20,10 @@
 # AsyncGenerator：用于标注"异步生成器"类型，get_db 是一个异步生成器函数
 from collections.abc import AsyncGenerator
 
+# inspect：同步检查数据库表结构；text：执行原生 SQL（用于幂等补字段）
+from sqlalchemy import inspect, text
+from sqlalchemy.engine import Connection
+
 # SQLAlchemy 异步相关组件
 from sqlalchemy.ext.asyncio import (
     AsyncSession,           # 异步会话类型
@@ -83,6 +87,28 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 # ---------------------------------------------------------------------------
 # 5. 应用启动时初始化数据库表
 # ---------------------------------------------------------------------------
+def _ensure_user_columns(sync_conn: Connection) -> None:
+    """
+    为已存在的 users 表补齐后续新增的字段（幂等）。
+
+    create_all 只会创建不存在的表，不会修改已有表结构，因此线上/本地已有
+    数据库在新增 ORM 字段后需要补列。这里通过检查实际列名，仅在缺失时执行
+    ALTER TABLE，重复执行不会报错，SQLite 与 MySQL 均适用。
+
+    Args:
+        sync_conn: SQLAlchemy 同步连接（由 conn.run_sync 提供）
+    """
+    inspector = inspect(sync_conn)
+    # 表尚不存在时交给 create_all 建表，这里直接跳过
+    if "users" not in inspector.get_table_names():
+        return
+    # 读取 users 表现有列名集合，便于判断是否缺少新字段
+    column_names = {column["name"] for column in inspector.get_columns("users")}
+    # 头像字段：新增于「我的」页面功能，允许为空
+    if "avatar" not in column_names:
+        sync_conn.execute(text("ALTER TABLE users ADD COLUMN avatar VARCHAR(500)"))
+
+
 async def init_db() -> None:
     """
     根据已定义的数据模型，在数据库中创建所有尚不存在的表。
@@ -90,7 +116,8 @@ async def init_db() -> None:
     注意：
     - 这是开发初期的简易建表方式，适合快速验证。
     - 后期表结构变更应使用 Alembic 迁移工具，避免直接改表造成数据丢失。
-    - create_all 只会创建"不存在的表"，不会修改已存在的表结构。
+    - create_all 只会创建"不存在的表"，不会修改已存在的表结构；
+      因此建表后额外调用 [_ensure_user_columns] 为旧库幂等补齐新增列。
 
     实现要点：
     - 必须先导入所有模型模块，SQLAlchemy 才能知道要创建哪些表；
@@ -106,3 +133,5 @@ async def init_db() -> None:
     # 在异步连接上以同步方式执行建表操作
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # 为旧版本已存在的表补齐新增字段（幂等）
+        await conn.run_sync(_ensure_user_columns)

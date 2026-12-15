@@ -12,6 +12,7 @@ from fastapi import APIRouter
 from app.api.v1 import (
     admin_dishes,
     admin_orders,
+    agreements,
     auth,
     user_dishes,
     user_orders,
@@ -22,6 +23,8 @@ api_router = APIRouter(prefix="/api/v1")
 
 # 认证模块
 api_router.include_router(auth.router)
+# 协议网页（用户协议、隐私政策，供 App WebView 展示）
+api_router.include_router(agreements.router)
 # 用户端菜品（列表）
 api_router.include_router(user_dishes.router)
 # 管理端菜品（上架/编辑/下架/上传）

@@ -9,6 +9,7 @@
     phone        手机号，唯一，作为登录账号
     password_hash 密码哈希（bcrypt 加密后的密文，绝不存明文）
     nickname     昵称，可选
+    avatar       头像地址，对象存储返回的可访问 URL，可选
     role         角色：普通用户 user / 管理员 admin
     is_active    是否启用，禁用后无法登录（逻辑删除/封禁）
     created_at   创建时间，由数据库自动填充
@@ -42,6 +43,9 @@ class User(Base):
 
     # 昵称：可空
     nickname: Mapped[str | None] = mapped_column(String(50))
+
+    # 头像地址：存放对象存储返回的公开访问 URL；未上传头像时为空
+    avatar: Mapped[str | None] = mapped_column(String(500))
 
     # 角色：默认普通用户；管理员由初始化脚本创建
     role: Mapped[str] = mapped_column(String(10), default="user", nullable=False)

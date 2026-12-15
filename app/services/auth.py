@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import create_access_token, hash_password, verify_password
 from app.crud import user as crud_user
-from app.schemas.auth import LoginIn, RegisterIn, TokenOut
+from app.models.user import User
+from app.schemas.auth import LoginIn, ProfileUpdateIn, RegisterIn, TokenOut
 
 
 async def register(db: AsyncSession, payload: RegisterIn) -> TokenOut:
@@ -80,3 +81,49 @@ async def login(db: AsyncSession, payload: LoginIn) -> TokenOut:
         raise HTTPException(status_code=403, detail="账号已被禁用")
 
     return TokenOut(access_token=create_access_token(user.id, user.role))
+
+
+async def update_profile(
+    db: AsyncSession, user: User, payload: ProfileUpdateIn
+) -> User:
+    """
+    修改当前用户的个人资料（当前仅支持昵称）。
+
+    流程：
+        1. 去掉昵称首尾空白，避免保存纯空格昵称
+        2. 校验去除空白后不能为空
+        3. 更新数据库并返回最新用户信息
+
+    Args:
+        db: 数据库会话
+        user: 当前登录用户（由鉴权依赖解析）
+        payload: 个人资料修改入参
+
+    Returns:
+        User: 更新后的用户对象
+
+    Raises:
+        HTTPException: 400 昵称为空
+    """
+    nickname = payload.nickname.strip()
+    if not nickname:
+        raise HTTPException(status_code=400, detail="昵称不能为空")
+    return await crud_user.update_nickname(db, user, nickname)
+
+
+async def update_avatar(db: AsyncSession, user: User, avatar_url: str) -> User:
+    """
+    保存用户的新头像地址。
+
+    图片文件本身由接口层校验并上传到对象存储，这里只负责把返回的 URL
+    写入用户记录，保持业务层与存储细节解耦。
+
+    Args:
+        db: 数据库会话
+        user: 当前登录用户（由鉴权依赖解析）
+        avatar_url: 对象存储返回的头像公开访问 URL
+
+    Returns:
+        User: 更新后的用户对象
+    """
+    return await crud_user.update_avatar(db, user, avatar_url)

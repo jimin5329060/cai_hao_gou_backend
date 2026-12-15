@@ -55,7 +55,12 @@ def _build_client():
 _s3_client = _build_client()
 
 
-def upload_image(data: bytes, content_type: str, suffix: str = ".jpg") -> str:
+def upload_image(
+    data: bytes,
+    content_type: str,
+    suffix: str = ".jpg",
+    folder: str = "dishes",
+) -> str:
     """
     上传一张图片到对象存储，返回其公网可访问的 URL。
 
@@ -63,17 +68,19 @@ def upload_image(data: bytes, content_type: str, suffix: str = ".jpg") -> str:
         data: 图片二进制内容
         content_type: MIME 类型，如 image/jpeg、image/png
         suffix: 文件后缀（含点），根据原始文件名推断，默认 .jpg
+        folder: 对象存储中的分类目录，默认 dishes（菜品图），
+            用户头像传 avatars，便于按业务分类管理
 
     Returns:
         str: 可直接访问的图片 URL
 
     说明：
         - 文件名用 uuid 生成，避免同名覆盖、也避免暴露原始文件名；
-        - 图片统一放在 dishes/ 目录下，便于分类管理；
+        - 图片按 folder 分目录存放，便于分类管理；
         - 返回 URL 由「公开访问基础地址 + key」拼成，要求存储桶已设为可匿名读。
     """
-    # 生成不重复的对象 key，例如 dishes/3f2a9c...d1.jpg
-    key = f"dishes/{uuid.uuid4().hex}{suffix}"
+    # 生成不重复的对象 key，例如 dishes/3f2a9c...d1.jpg 或 avatars/3f2a9c...d1.jpg
+    key = f"{folder}/{uuid.uuid4().hex}{suffix}"
 
     # 上传对象：Bucket 为存储桶，Key 为对象路径，Body 为内容，ContentType 影响浏览器如何展示
     _s3_client.put_object(
