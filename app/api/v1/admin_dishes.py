@@ -36,6 +36,23 @@ router = APIRouter(
 )
 
 
+@router.get("", response_model=list[DishOut], summary="菜品列表（管理端）")
+async def list_dishes(db: AsyncSession = Depends(get_db)) -> list[DishOut]:
+    """
+    获取全部菜品（含已下架），按上架时间倒序。
+
+    管理端需要看到已下架的菜品以便核对与管理，
+    这里复用 CRUD 的 list_dishes(only_active=False) 返回全部记录。
+
+    Args:
+        db: 数据库会话
+
+    Returns:
+        list[DishOut]: 全部菜品列表
+    """
+    return await crud_dish.list_dishes(db, only_active=False)
+
+
 @router.post("", response_model=DishOut, status_code=status.HTTP_201_CREATED, summary="上架菜品")
 async def create_dish(payload: DishCreate, db: AsyncSession = Depends(get_db)) -> DishOut:
     """
