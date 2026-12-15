@@ -3,7 +3,9 @@
 ==========================
 
 提供（均需管理员权限）：
+    GET    /api/v1/admin/dishes            菜品列表（含已下架）
     POST   /api/v1/admin/dishes            上架菜品
+    PATCH  /api/v1/admin/dishes/{id}/status 上架/下架（含重新上架）
     PUT    /api/v1/admin/dishes/{id}       编辑菜品
     DELETE /api/v1/admin/dishes/{id}       下架菜品（逻辑下架）
     POST   /api/v1/admin/dishes/upload     上传菜品图片，返回图片 URL
@@ -21,7 +23,7 @@ from app.core.mqtt import notify_dish
 from app.core.security import get_current_admin
 from app.core.storage import upload_image
 from app.crud import dish as crud_dish
-from app.schemas.dish import DishCreate, DishOut, DishUpdate
+from app.schemas.dish import DishCreate, DishOut, DishStatusUpdate, DishUpdate
 
 # 日志器：用于记录上传失败等异常
 import logging
@@ -163,3 +165,34 @@ async def upload_dish_image(file: UploadFile = File(...)) -> dict[str, str]:
         ) from exc
 
     return {"url": url}
+
+
+@router.patch("/{dish_id}/status", response_model=DishOut, summary="上架/下架菜品")
+async def update_dish_status(
+    dish_id: int, payload: DishStatusUpdate, db: AsyncSession = Depends(get_db)
+) -> DishOut:
+    """
+    修改菜品上下架状态（支持下架后重新上架）。
+
+    上架时发布 published 通知、下架时发布 removed 通知，
+    便于已订阅的 App 刷新菜品列表；MQTT 未启用时通知会被安全跳过。
+
+    Args:
+        dish_id: 菜品 id
+        payload: 目标状态（is_active=True 上架 / False 下架）
+        db: 数据库会话
+
+    Returns:
+        DishOut: 更新后的菜品
+
+    Raises:
+        HTTPException: 404 菜品不存在
+    """
+    dish = await crud_dish.get_dish(db, dish_id)
+    if dish is None:
+        raise HTTPException(status_code=404, detail="菜品不存在")
+
+    dish = await crud_dish.set_active(db, dish, payload.is_active)
+    # 上架（含重新上架）视为 published，下架视为 removed
+    await notify_dish("published" if payload.is_active else "removed", dish.id)
+    return dish

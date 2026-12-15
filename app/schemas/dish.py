@@ -59,3 +59,10 @@ class DishOut(DishCreate):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+
+
+class DishStatusUpdate(BaseModel):
+    """上下架状态更新请求体。"""
+
+    # 是否上架：True 表示上架（含下架后重新上架），False 表示下架
+    is_active: bool = Field(description="是否上架")
