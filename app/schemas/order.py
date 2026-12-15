@@ -47,9 +47,21 @@ class OrderCreate(BaseModel):
 
 
 class OrderStatusUpdate(BaseModel):
-    """管理端修改订单状态请求体。"""
+    """
+    管理端修改订单状态请求体。
+
+    字段说明：
+        - status：目标状态（6 态枚举）。
+        - cancel_reason：拒单/取消原因，仅当 status 为 CANCELLED 时必填；
+          其他状态可忽略。后端会在业务层进一步校验非空，并对内容做 strip 去空格。
+          该字段独立于用户下单备注 remark，不会覆盖用户填写的送达备注。
+    """
 
     status: OrderStatus = Field(description="目标状态")
+    # 取消/拒单原因：默认 None，长度上限 200，防止超长文本写入
+    cancel_reason: str | None = Field(
+        default=None, max_length=200, description="取消/拒单原因，status=CANCELLED 时必填"
+    )
 
 
 class OrderItemOut(BaseModel):
@@ -74,6 +86,8 @@ class OrderOut(BaseModel):
     total_amount: float
     delivery_time: str
     remark: str | None
+    # 取消/拒单原因：仅 CANCELLED 订单有值，App/管理端据此展示给用户
+    cancel_reason: str | None
     status: str
     pay_status: str
     created_at: datetime

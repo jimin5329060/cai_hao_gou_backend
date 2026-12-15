@@ -144,6 +144,61 @@ def _ensure_dish_columns(sync_conn: Connection) -> None:
     )
 
 
+def _ensure_order_columns(sync_conn: Connection) -> None:
+    """
+    为已存在的 orders 表补齐后续新增的字段（幂等）。
+
+    create_all 不会修改已有表结构，因此新增「取消/拒单原因」字段后，
+    旧数据库需要补列：
+        - cancel_reason：取消/拒单原因，允许为空（仅 CANCELLED 订单有值）。
+
+    重复执行不会报错，SQLite 与 MySQL 均适用。
+
+    Args:
+        sync_conn: SQLAlchemy 同步连接（由 conn.run_sync 提供）
+    """
+    inspector = inspect(sync_conn)
+    # 表尚不存在时交给 create_all 建表，这里直接跳过
+    if "orders" not in inspector.get_table_names():
+        return
+    # 读取 orders 表现有列名集合，便于判断是否缺少新字段
+    column_names = {column["name"] for column in inspector.get_columns("orders")}
+    # 取消/拒单原因：新增于拒单原因功能，允许为空
+    if "cancel_reason" not in column_names:
+        sync_conn.execute(text("ALTER TABLE orders ADD COLUMN cancel_reason TEXT"))
+
+
+def _ensure_order_item_columns(sync_conn: Connection) -> None:
+    """
+    为已存在的 order_items 表补齐后续新增的字段（幂等）。
+
+    create_all 不会修改已有表结构，因此新增「是否扣减库存」字段后，
+    旧数据库需要补列：
+        - stock_deducted：下单时是否扣减了库存，布尔，默认 0（False）。
+          历史订单在旧逻辑下从未扣过库存，回填默认值 False 正好符合语义：
+          取消这些历史订单时不会被错误地回补库存。
+
+    重复执行不会报错，SQLite 与 MySQL 均适用。
+
+    Args:
+        sync_conn: SQLAlchemy 同步连接（由 conn.run_sync 提供）
+    """
+    inspector = inspect(sync_conn)
+    # 表尚不存在时交给 create_all 建表，这里直接跳过
+    if "order_items" not in inspector.get_table_names():
+        return
+    # 读取 order_items 表现有列名集合，便于判断是否缺少新字段
+    column_names = {column["name"] for column in inspector.get_columns("order_items")}
+    # 是否扣减库存：新增于库存扣减功能，默认 0（未扣减）
+    if "stock_deducted" not in column_names:
+        sync_conn.execute(
+            text(
+                "ALTER TABLE order_items "
+                "ADD COLUMN stock_deducted BOOLEAN NOT NULL DEFAULT 0"
+            )
+        )
+
+
 async def init_db() -> None:
     """
     根据已定义的数据模型，在数据库中创建所有尚不存在的表。
@@ -152,8 +207,8 @@ async def init_db() -> None:
     - 这是开发初期的简易建表方式，适合快速验证。
     - 后期表结构变更应使用 Alembic 迁移工具，避免直接改表造成数据丢失。
     - create_all 只会创建"不存在的表"，不会修改已存在的表结构；
-      因此建表后额外调用 [_ensure_user_columns] 与 [_ensure_dish_columns]
-      为旧库幂等补齐新增列。
+      因此建表后额外调用 [_ensure_user_columns]、[_ensure_dish_columns]、
+      [_ensure_order_columns] 与 [_ensure_order_item_columns] 为旧库幂等补齐新增列。
 
     实现要点：
     - 必须先导入所有模型模块，SQLAlchemy 才能知道要创建哪些表；
@@ -165,6 +220,7 @@ async def init_db() -> None:
     import app.models.user  # noqa: F401
     import app.models.dish  # noqa: F401
     import app.models.order  # noqa: F401
+    import app.models.cart  # noqa: F401
 
     # 在异步连接上以同步方式执行建表操作
     async with engine.begin() as conn:
@@ -172,3 +228,5 @@ async def init_db() -> None:
         # 为旧版本已存在的表补齐新增字段（幂等）
         await conn.run_sync(_ensure_user_columns)
         await conn.run_sync(_ensure_dish_columns)
+        await conn.run_sync(_ensure_order_columns)
+        await conn.run_sync(_ensure_order_item_columns)

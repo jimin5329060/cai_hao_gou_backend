@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud import order as crud_order
-from app.core.mqtt import notify_order_status
+from app.core.mqtt import notify_dish, notify_order_status
 from app.models.dish import Dish
 from app.models.order import Order, OrderItem
 from app.schemas.order import OrderCreate, OrderStatusUpdate
@@ -35,26 +35,44 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
 }
 
 
-async def place_order(db: AsyncSession, user_id: int, payload: OrderCreate) -> Order:
+async def place_order(
+    db: AsyncSession,
+    user_id: int,
+    payload: OrderCreate,
+    *,
+    commit: bool = True,
+) -> Order:
     """
     用户下单。
 
     处理流程：
         1. 一次性查出所有下单菜品，且必须处于「上架」状态
         2. 若有菜品不存在或已下架 -> 400
-        3. 逐条生成订单明细快照（名称、单价、数量），累加总价
+        3. 逐条生成订单明细快照（名称、单价、数量），累加总价；
+           对限库存菜品校验余量并扣减库存，同时在明细上标记是否扣过库存
         4. 生成订单并落库
+
+    库存规则：
+        - dish.stock 为 None 表示不限库存：不校验、不扣减，明细标记 False；
+        - dish.stock 为整数表示限库存：数量必须 <= 库存，否则 400；
+          校验通过后扣减 stock，明细标记 True，供取消订单时精确回补。
+        - 同一菜品在一次下单中重复出现时，循环内逐条扣减，库存余量实时递减，
+          因此第二条可能触发库存不足，符合预期。
 
     Args:
         db: 数据库会话
         user_id: 下单用户 id（来自 JWT）
         payload: 下单请求（菜品明细、送达时间、备注）
+        commit: 是否立即提交。默认 True 保持原调用方行为；
+                购物车结算传 False，由上层把「生成订单 + 清空购物车」一起提交。
+                只有 commit=True 时本函数才在提交后发布库存变更通知；
+                commit=False 时由上层 checkout 提交后统一发布，避免 App 拉到旧库存。
 
     Returns:
         Order: 新建订单（含明细）
 
     Raises:
-        HTTPException: 400 存在无效菜品
+        HTTPException: 400 存在无效菜品或库存不足
     """
     # 提取所有菜品 id
     dish_ids = [item.dish_id for item in payload.items]
@@ -83,17 +101,38 @@ async def place_order(db: AsyncSession, user_id: int, payload: OrderCreate) -> O
         pay_status="UNPAID",
     )
 
-    # 生成明细快照并累加总价
+    # 生成明细快照、累加总价，并扣减限库存菜品的库存
     total = 0.0
+    # 记录本次实际扣减过库存的菜品 id（去重），提交后据此通知 App 刷新库存。
+    # 用 set 去重：同一下单里同一菜品出现多条时只发一条通知即可。
+    deducted_dish_ids: set[int] = set()
     for item in payload.items:
         dish = dishes[item.dish_id]
         total += dish.price * item.quantity
+
+        # 库存处理：None 表示不限库存，不扣减；否则先校验余量再扣减。
+        # 扣减与否记录到明细 stock_deducted，取消订单时据此精确回补。
+        stock_deducted = False
+        if dish.stock is not None:
+            if item.quantity > dish.stock:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"{dish.name} 库存仅剩 {dish.stock}，"
+                        f"无法下单 {item.quantity}"
+                    ),
+                )
+            dish.stock -= item.quantity
+            stock_deducted = True
+            deducted_dish_ids.add(dish.id)
+
         order.items.append(
             OrderItem(
                 dish_id=dish.id,
                 dish_name=dish.name,      # 冗余快照：下单时名称
                 unit_price=dish.price,    # 冗余快照：下单时单价
                 quantity=item.quantity,
+                stock_deducted=stock_deducted,
             )
         )
 
@@ -101,9 +140,21 @@ async def place_order(db: AsyncSession, user_id: int, payload: OrderCreate) -> O
     order.total_amount = round(total, 2)
 
     db.add(order)
-    await db.commit()
+    if commit:
+        # 先提交，确保库存扣减落库后，App 收到通知再拉取时能读到最新库存
+        await db.commit()
+    else:
+        # 购物车结算场景：先 flush 拿到自增 id，最终由上层统一 commit
+        await db.flush()
     # 刷新并预加载明细，确保返回对象包含 items
     await db.refresh(order, attribute_names=["items"])
+
+    # 仅在本次自行提交（commit=True，即直接下单）时发布库存变更通知。
+    # commit=False 的购物车结算由 checkout 提交后统一发布，避免过早通知。
+    # MQTT 未启用或发布失败都不影响下单主流程。
+    if commit:
+        for dish_id in deducted_dish_ids:
+            await notify_dish("updated", dish_id)
     return order
 
 
@@ -116,19 +167,31 @@ async def change_status(
     处理流程：
         1. 查询订单，不存在 -> 404
         2. 校验状态流转是否合法（依据 ALLOWED_TRANSITIONS）
-        3. 更新并落库
-        4. 通过 MQTT 把新状态通知给下单用户
+        3. 若目标状态为 CANCELLED，校验并保存取消/拒单原因，并回补下单时扣减的库存；
+           其他状态不写原因字段、不动库存
+        4. 更新并落库
+        5. 通过 MQTT 把新状态通知给下单用户
+
+    关于取消原因：
+        - 原因写入独立字段 order.cancel_reason，不覆盖用户下单备注 remark；
+        - 目标为 CANCELLED 时原因必填（去空格后不能为空），否则 400；
+        - 已转 CANCELLED 的订单是终态，不能再次流转，故不存在原因被清空的场景。
+
+    关于库存回补：
+        - 仅对明细 stock_deducted=True 的菜品回补（即下单时确实扣过库存的）；
+        - 不限库存菜品（下单时未扣）与历史订单（迁移默认 False）不会被错误加库存；
+        - 菜品若已被物理删除则跳过，不影响取消主流程。
 
     Args:
         db: 数据库会话
         order_id: 订单 id
-        payload: 目标状态
+        payload: 目标状态 + 可选的取消/拒单原因
 
     Returns:
         Order: 更新后的订单
 
     Raises:
-        HTTPException: 404 订单不存在；400 非法状态流转
+        HTTPException: 404 订单不存在；400 非法状态流转或取消时未填原因
     """
     order = await crud_order.get_order(db, order_id)
     if order is None:
@@ -142,10 +205,37 @@ async def change_status(
             detail=f"不允许将订单从 {order.status} 变更为 {payload.status}",
         )
 
+    # 仅当目标状态为「已取消」时处理拒单原因：去空格后必须非空，否则拒绝该请求。
+    # 长度上限已在 schemas.OrderStatusUpdate 中通过 Field(max_length=200) 校验。
+    if payload.status == "CANCELLED":
+        reason = (payload.cancel_reason or "").strip()
+        if not reason:
+            raise HTTPException(status_code=400, detail="取消订单时必须填写拒单原因")
+        # 保存去空格后的原因到独立字段，不影响用户下单备注 remark
+        order.cancel_reason = reason
+
+        # 回补库存：只回补下单时确实扣过库存的明细，精确对应扣减数量。
+        # 逐条按 dish_id 查回菜品；若菜品已被删除则跳过，避免取消流程失败。
+        # 同时记录实际回补过的菜品 id（去重），提交后通知 App 刷新库存。
+        restored_dish_ids: set[int] = set()
+        for line in order.items:
+            if not line.stock_deducted:
+                continue
+            dish = await db.get(Dish, line.dish_id)
+            if dish is not None:
+                dish.stock = (dish.stock or 0) + line.quantity
+                restored_dish_ids.add(line.dish_id)
+
     order.status = payload.status
+    # 先提交，确保库存回补与状态变更落库后，App 拉取时读到最新数据
     await db.commit()
     await db.refresh(order)
 
     # 状态落库后再通知用户（MQTT 未启用或失败都不影响主流程）
     await notify_order_status(order.user_id, order.id, order.status)
+
+    # 取消且确实回补了库存时，逐个通知 App 刷新对应菜品的库存展示
+    if payload.status == "CANCELLED":
+        for dish_id in restored_dish_ids:
+            await notify_dish("updated", dish_id)
     return order

@@ -16,7 +16,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -41,8 +41,12 @@ class Order(Base):
     # 送达时间（用户选择的时段字符串，如 "2026-12-15 18:00-19:00"）
     delivery_time: Mapped[str] = mapped_column(String(64), nullable=False)
 
-    # 备注（可选）
+    # 备注（可选）：用户下单时填写的送达备注，管理端取消订单时不修改此字段
     remark: Mapped[str | None] = mapped_column(Text)
+
+    # 取消/拒单原因（可选）：管理端取消订单时填写，会展示给用户；
+    # 只有 CANCELLED 状态的订单会有值，其他状态为 None
+    cancel_reason: Mapped[str | None] = mapped_column(Text)
 
     # 订单状态，默认待处理，加索引便于按状态筛选
     status: Mapped[str] = mapped_column(String(20), default="PENDING", index=True)
@@ -87,6 +91,14 @@ class OrderItem(Base):
 
     # 数量
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    # 下单时是否扣减了库存（True=扣过，取消订单时据此精确回补）。
+    # - 限库存菜品（stock 非 None）：下单成功时扣减，记为 True；
+    # - 不限库存菜品（stock 为 None）：不扣减，记为 False；
+    # - 历史订单迁移后默认 False：不会在取消时被错误回补库存。
+    stock_deducted: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
 
     # 反向引用订单
     order: Mapped["Order"] = relationship(back_populates="items")
