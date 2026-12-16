@@ -148,9 +148,10 @@ def _ensure_order_columns(sync_conn: Connection) -> None:
     """
     为已存在的 orders 表补齐后续新增的字段（幂等）。
 
-    create_all 不会修改已有表结构，因此新增「取消/拒单原因」字段后，
-    旧数据库需要补列：
-        - cancel_reason：取消/拒单原因，允许为空（仅 CANCELLED 订单有值）。
+    create_all 不会修改已有表结构，因此依次新增以下字段后，旧数据库需要补列：
+        - cancel_reason：取消/拒单原因，允许为空（仅 CANCELLED 订单有值）；
+        - shipping_receiver / shipping_phone / shipping_address：
+          收货地址快照，下单时冗余保存，非空但默认空串（兼容历史订单）。
 
     重复执行不会报错，SQLite 与 MySQL 均适用。
 
@@ -166,6 +167,25 @@ def _ensure_order_columns(sync_conn: Connection) -> None:
     # 取消/拒单原因：新增于拒单原因功能，允许为空
     if "cancel_reason" not in column_names:
         sync_conn.execute(text("ALTER TABLE orders ADD COLUMN cancel_reason TEXT"))
+    # ---- 收货地址快照：新增于收货地址功能，非空但回填空串兼容历史订单 ----
+    if "shipping_receiver" not in column_names:
+        sync_conn.execute(
+            text(
+                "ALTER TABLE orders ADD COLUMN shipping_receiver "
+                "VARCHAR(50) NOT NULL DEFAULT ''"
+            )
+        )
+    if "shipping_phone" not in column_names:
+        sync_conn.execute(
+            text(
+                "ALTER TABLE orders ADD COLUMN shipping_phone "
+                "VARCHAR(20) NOT NULL DEFAULT ''"
+            )
+        )
+    if "shipping_address" not in column_names:
+        sync_conn.execute(
+            text("ALTER TABLE orders ADD COLUMN shipping_address TEXT NOT NULL DEFAULT ''")
+        )
 
 
 def _ensure_order_item_columns(sync_conn: Connection) -> None:
@@ -209,6 +229,7 @@ async def init_db() -> None:
     - create_all 只会创建"不存在的表"，不会修改已存在的表结构；
       因此建表后额外调用 [_ensure_user_columns]、[_ensure_dish_columns]、
       [_ensure_order_columns] 与 [_ensure_order_item_columns] 为旧库幂等补齐新增列。
+      addresses 表由 create_all 自动创建，无需手动补列。
 
     实现要点：
     - 必须先导入所有模型模块，SQLAlchemy 才能知道要创建哪些表；
@@ -221,6 +242,8 @@ async def init_db() -> None:
     import app.models.dish  # noqa: F401
     import app.models.order  # noqa: F401
     import app.models.cart  # noqa: F401
+    # 收货地址表：新增于地址管理功能，create_all 会据此自动建 addresses 表
+    import app.models.address  # noqa: F401
 
     # 在异步连接上以同步方式执行建表操作
     async with engine.begin() as conn:

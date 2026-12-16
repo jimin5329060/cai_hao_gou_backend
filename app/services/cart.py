@@ -258,9 +258,10 @@ async def checkout(
     流程：
         1. 读取购物车并实时对账，空车或含失效菜品直接拒绝
         2. 清洗送达时间与备注（备注最长 300 字）
-        3. 调用现有下单服务生成订单快照并算价（commit=False，不单独提交）
-        4. 在同一事务里清空当前账号购物车，最后统一 commit
-        5. 提交后对扣过库存的菜品发布变更通知，让 App 刷新实时库存
+        3. 透传收货地址 id：由下单服务校验收货地址归属并落成快照
+        4. 调用现有下单服务生成订单快照并算价（commit=False，不单独提交）
+        5. 在同一事务里清空当前账号购物车，最后统一 commit
+        6. 提交后对扣过库存的菜品发布变更通知，让 App 刷新实时库存
 
     这样下单和清空购物车要么同时成功，要么同时回滚，不会出现重复下单风险。
     通知必须放在统一 commit 之后：place_order 在 commit=False 时不发通知，
@@ -269,13 +270,13 @@ async def checkout(
     Args:
         db: 数据库会话
         user_id: 用户 id（来自 JWT）
-        payload: 送达时间 + 备注
+        payload: 收货地址 id + 送达时间 + 备注
 
     Returns:
-        Order: 新建订单（含下单时菜品名称/单价快照）
+        Order: 新建订单（含下单时菜品名称/单价快照与收货地址快照）
 
     Raises:
-        HTTPException: 400 空车/含失效菜品/送达时间为空/备注超长
+        HTTPException: 400 地址无效/空车/含失效菜品/送达时间为空/备注超长
     """
     cart = await get_cart(db, user_id)
     if not cart.items:
@@ -291,7 +292,8 @@ async def checkout(
     if remark is not None and len(remark) > 300:
         raise HTTPException(status_code=400, detail="备注最多 300 字")
 
-    # 用实时购物车内容构造下单请求；价格由 place_order 再查一次 dishes 表计算
+    # 用实时购物车内容构造下单请求；价格由 place_order 再查一次 dishes 表计算。
+    # address_id 原样透传，收货地址的存在性与归属校验统一由 place_order 完成。
     order_payload = OrderCreate(
         items=[
             OrderItemCreate(dish_id=item.dish_id, quantity=item.quantity)
@@ -299,6 +301,7 @@ async def checkout(
         ],
         delivery_time=delivery_time,
         remark=remark,
+        address_id=payload.address_id,
     )
 
     # 订单与清空购物车共用同一事务：place_order 只 flush，不 commit

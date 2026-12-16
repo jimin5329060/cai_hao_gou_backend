@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.crud import address as crud_address
 from app.crud import order as crud_order
 from app.core.mqtt import notify_dish, notify_order_status
 from app.models.dish import Dish
@@ -46,11 +47,12 @@ async def place_order(
     用户下单。
 
     处理流程：
-        1. 一次性查出所有下单菜品，且必须处于「上架」状态
-        2. 若有菜品不存在或已下架 -> 400
-        3. 逐条生成订单明细快照（名称、单价、数量），累加总价；
+        1. 按 payload.address_id 查收货地址，必须存在且属于当前用户 -> 否则 400
+        2. 一次性查出所有下单菜品，且必须处于「上架」状态
+        3. 若有菜品不存在或已下架 -> 400
+        4. 逐条生成订单明细快照（名称、单价、数量），累加总价；
            对限库存菜品校验余量并扣减库存，同时在明细上标记是否扣过库存
-        4. 生成订单并落库
+        5. 把收货人/电话/完整地址落成快照写入订单，生成订单并落库
 
     库存规则：
         - dish.stock 为 None 表示不限库存：不校验、不扣减，明细标记 False；
@@ -72,8 +74,20 @@ async def place_order(
         Order: 新建订单（含明细）
 
     Raises:
-        HTTPException: 400 存在无效菜品或库存不足
+        HTTPException: 400 收货地址无效/存在无效菜品/库存不足
     """
+    # 校验收货地址：必须存在且属于当前用户，防止越权使用他人地址或伪造 address_id。
+    # 校验通过后立即把收货信息读成快照，后续用户即使改/删地址也不影响这张订单。
+    address = await crud_address.get_address(db, user_id, payload.address_id)
+    if address is None:
+        raise HTTPException(status_code=400, detail="收货地址不存在或不属于当前用户")
+    shipping_receiver = address.receiver
+    shipping_phone = address.phone
+    # 完整地址 = 省 + 市 + 区 + 详细地址，与地址返回体 full_address 口径一致
+    shipping_address = (
+        f"{address.province}{address.city}{address.district}{address.detail}"
+    )
+
     # 提取所有菜品 id
     dish_ids = [item.dish_id for item in payload.items]
 
@@ -96,6 +110,10 @@ async def place_order(
         user_id=user_id,
         delivery_time=payload.delivery_time,
         remark=payload.remark,
+        # 收货地址快照：下单瞬间从地址复制，与地址后续变更解耦
+        shipping_receiver=shipping_receiver,
+        shipping_phone=shipping_phone,
+        shipping_address=shipping_address,
         total_amount=0.0,
         status="PENDING",
         pay_status="UNPAID",

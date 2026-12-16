@@ -14,6 +14,7 @@ from app.api.v1 import (
     admin_orders,
     agreements,
     auth,
+    user_addresses,
     user_cart,
     user_dishes,
     user_orders,
@@ -30,6 +31,8 @@ api_router.include_router(agreements.router)
 api_router.include_router(user_dishes.router)
 # 用户端购物车（按账号存服务器，只存菜品 id + 数量）
 api_router.include_router(user_cart.router)
+# 用户端收货地址（增删改查 + 默认地址）
+api_router.include_router(user_addresses.router)
 # 管理端菜品（上架/编辑/下架/上传）
 api_router.include_router(admin_dishes.router)
 # 用户端订单（下单、我的订单）

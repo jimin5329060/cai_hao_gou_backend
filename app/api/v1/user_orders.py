@@ -9,7 +9,7 @@
 下单用户从 JWT 解析（current_user），不接受客户端传入 user_id，防止越权。
 """
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -44,17 +44,31 @@ async def create_order(
 
 @router.get("", response_model=list[OrderOut], summary="我的订单")
 async def my_orders(
+    limit: int | None = Query(
+        default=None,
+        ge=1,
+        le=100,
+        description="每页条数，不传则返回全部订单（兼容旧版 App）",
+    ),
+    offset: int = Query(default=0, ge=0, description="跳过条数，从 0 开始"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[OrderOut]:
     """
-    查询当前登录用户的订单列表。
+    查询当前登录用户的订单列表（支持可选分页，按创建时间倒序）。
 
     Args:
+        limit: 每页条数（1~100）；不传时返回全部，兼容旧版 App
+        offset: 跳过的条数，配合 limit 实现上拉加载更多
         current_user: 当前登录用户
         db: 数据库会话
 
     Returns:
-        list[OrderOut]: 该用户的订单列表（按时间倒序）
+        list[OrderOut]: 该用户的订单列表（按时间倒序，最多 limit 条）
     """
-    return await crud_order.list_orders_by_user(db, current_user.id)
+    return await crud_order.list_orders_by_user(
+        db,
+        current_user.id,
+        limit=limit,
+        offset=offset,
+    )

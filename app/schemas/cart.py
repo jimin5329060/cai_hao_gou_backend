@@ -69,3 +69,5 @@ class CartCheckoutCreate(BaseModel):
     delivery_time: str = Field(max_length=64, description="送达时间/时段")
     # 备注最多 300 字，与 App 输入框及服务层校验一致
     remark: str | None = Field(default=None, max_length=MAX_REMARK_LENGTH, description="备注")
+    # 收货地址 id：必填，且必须属于当前结算用户（由 service 层校验并落快照）
+    address_id: int = Field(gt=0, description="收货地址 id（必填，须为当前用户的地址）")

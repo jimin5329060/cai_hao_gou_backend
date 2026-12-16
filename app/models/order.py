@@ -48,6 +48,18 @@ class Order(Base):
     # 只有 CANCELLED 状态的订单会有值，其他状态为 None
     cancel_reason: Mapped[str | None] = mapped_column(Text)
 
+    # ---- 收货地址快照（下单时冗余保存，地址后续修改/删除不影响历史订单）----
+    # 收货人、电话、完整地址文本（省市区+详细地址拼接后的展示文本）
+    shipping_receiver: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="", server_default=""
+    )
+    shipping_phone: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="", server_default=""
+    )
+    shipping_address: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=""
+    )
+
     # 订单状态，默认待处理，加索引便于按状态筛选
     status: Mapped[str] = mapped_column(String(20), default="PENDING", index=True)
 
