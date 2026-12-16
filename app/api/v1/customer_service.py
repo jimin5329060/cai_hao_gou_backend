@@ -5,10 +5,11 @@
 用户端（需登录，管理员 token 也可调用公共上传接口）：
     GET   /api/v1/customer-service/conversation          查询当前用户长期会话
     GET   /api/v1/customer-service/messages              历史消息分页
-    POST  /api/v1/customer-service/messages              发送文本/图片/订单卡片消息
+    POST  /api/v1/customer-service/messages              发送文本/图片/语音/订单卡片消息
     POST  /api/v1/customer-service/read                  标记当前会话已读
     POST  /api/v1/customer-service/ws-ticket             领取 WebSocket 短时连接票据
     POST  /api/v1/customer-service/upload                上传聊天图片
+    POST  /api/v1/customer-service/upload-voice          上传聊天语音
 
 管理端（需管理员权限，可查看与回复全部用户会话）：
     GET   /api/v1/admin/customer-service/conversations                     全部会话列表
@@ -26,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import get_current_admin, get_current_user
-from app.core.storage import upload_image
+from app.core.storage import upload_image, upload_voice
 from app.models.user import User
 from app.schemas.customer_service import (
     ConversationEnvelope,
@@ -48,6 +49,36 @@ _MAX_CHAT_IMAGE_BYTES = 5 * 1024 * 1024
 
 # 允许的聊天图片后缀（统一小写比较）
 _ALLOWED_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+
+# 聊天语音大小上限：5MB（60 秒压缩语音远小于此值，留足余量）
+_MAX_CHAT_VOICE_BYTES = 5 * 1024 * 1024
+
+# 允许的聊天语音后缀（统一小写比较）
+# 覆盖鸿蒙/Android/iOS 录音插件常见输出格式：AAC-M4A、MP3、WAV、OGG、WebM
+_ALLOWED_VOICE_SUFFIXES = {".m4a", ".mp3", ".aac", ".wav", ".ogg", ".webm"}
+
+# 语音后缀 → 存储时统一使用的 MIME，保证后缀与 Content-Type 一致，避免播放端解析失败
+_VOICE_CONTENT_TYPE_BY_SUFFIX = {
+    ".m4a": "audio/mp4",
+    ".mp3": "audio/mpeg",
+    ".aac": "audio/aac",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".webm": "audio/webm",
+}
+
+# 个别客户端上传不带文件名时，按 MIME 推断后缀；键为常见的音频 MIME 别名
+_VOICE_SUFFIX_BY_MIME = {
+    "audio/mp4": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/aac": ".aac",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/ogg": ".ogg",
+    "audio/webm": ".webm",
+}
 
 # 用户端/公共客服路由
 router = APIRouter(prefix="/customer-service", tags=["客服"])
@@ -115,7 +146,7 @@ async def send_my_message(
     db: AsyncSession = Depends(get_db),
 ) -> MessageOut:
     """
-    用户发送客服消息（文本 / 图片 / 订单卡片）。
+    用户发送客服消息（文本 / 图片 / 语音 / 订单卡片）。
 
     首次发送时后端自动创建用户长期会话并写入系统欢迎语；
     消息落库后会通过 WebSocket 实时推送给在线管理员。
@@ -220,6 +251,73 @@ async def upload_chat_image(
     return UploadOut(url=url)
 
 
+@router.post("/upload-voice", response_model=UploadOut, summary="上传客服聊天语音")
+async def upload_chat_voice(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+) -> UploadOut:
+    """
+    上传聊天语音到对象存储，返回可访问 URL，供后续发送语音消息使用。
+
+    用户与管理员共用此接口（管理员 token 同样通过 get_current_user 校验）。
+    前端流程：长按录音 → 得到音频文件 → 调本接口拿 URL → 发送 msg_type=voice 消息，
+    消息体需带 voice_url 与 voice_duration（秒）。
+
+    参数:
+        file: 上传的音频文件（multipart/form-data，字段名 file）
+        current_user: 当前登录用户
+
+    返回:
+        UploadOut: 语音公网访问地址
+
+    异常:
+        HTTPException: 400 类型/大小/后缀非法，502 对象存储上传失败
+    """
+    # 校验类型必须是音频；部分客户端对 m4a/aac 会回退成 application/octet-stream，
+    # 这类情况不直接拒绝，改由下面的后缀白名单把关
+    content_type = (file.content_type or "").lower()
+    if not (
+        content_type.startswith("audio/")
+        or content_type == "application/octet-stream"
+    ):
+        raise HTTPException(status_code=400, detail="只允许上传音频文件")
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="上传文件为空")
+    if len(data) > _MAX_CHAT_VOICE_BYTES:
+        raise HTTPException(status_code=400, detail="语音大小不能超过 5MB")
+
+    # 优先按文件名后缀判断；文件名无后缀时按 MIME 推断，兼容个别客户端
+    suffix = ""
+    if file.filename and "." in file.filename:
+        suffix = "." + file.filename.rsplit(".", 1)[-1].lower()
+    if not suffix:
+        suffix = _VOICE_SUFFIX_BY_MIME.get(content_type, "")
+    if suffix not in _ALLOWED_VOICE_SUFFIXES:
+        raise HTTPException(
+            status_code=400, detail="仅支持 m4a、mp3、aac、wav、ogg、webm 格式语音"
+        )
+
+    # 用后缀对应的规范 MIME 覆盖客户端上报值，避免后缀与 Content-Type 不一致导致播放失败
+    stored_content_type = _VOICE_CONTENT_TYPE_BY_SUFFIX[suffix]
+
+    try:
+        url = upload_voice(
+            data,
+            content_type=stored_content_type,
+            suffix=suffix,
+            folder="customer-service-voice",
+        )
+    except Exception as exc:  # noqa: BLE001 存储层异常统一转成 502
+        logger.exception("客服聊天语音上传失败")
+        raise HTTPException(
+            status_code=502,
+            detail="语音上传失败，请检查对象存储配置（地址/密钥/存储桶）",
+        ) from exc
+    return UploadOut(url=url)
+
+
 @admin_router.get(
     "/conversations",
     response_model=list[ConversationOut],
@@ -282,7 +380,7 @@ async def send_conversation_message(
     db: AsyncSession = Depends(get_db),
 ) -> MessageOut:
     """
-    管理员向指定会话发送回复（文本 / 图片 / 订单卡片）。
+    管理员向指定会话发送回复（文本 / 图片 / 语音 / 订单卡片）。
 
     参数:
         conversation_id: 会话 id

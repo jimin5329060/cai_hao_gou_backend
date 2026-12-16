@@ -290,6 +290,33 @@ def _ensure_order_item_columns(sync_conn: Connection) -> None:
         )
 
 
+def _ensure_cs_message_columns(sync_conn: Connection) -> None:
+    """
+    为已存在的 cs_messages 表补齐语音消息新增的字段（幂等）。
+
+    create_all 不会修改已有表结构，因此新增语音消息后，旧数据库需要补列：
+        - voice_url：语音文件公网地址，允许为空（历史消息没有语音）；
+        - voice_duration：语音时长秒数，允许为空。
+
+    重复执行不会报错，SQLite 与 MySQL 均适用。
+
+    Args:
+        sync_conn: SQLAlchemy 同步连接（由 conn.run_sync 提供）
+    """
+    inspector = inspect(sync_conn)
+    # 表尚不存在时交给 create_all 建表，这里直接跳过
+    if "cs_messages" not in inspector.get_table_names():
+        return
+    # 读取 cs_messages 表现有列名集合，便于判断是否缺少新字段
+    column_names = {column["name"] for column in inspector.get_columns("cs_messages")}
+    # 语音地址：新增于长按发送语音功能，允许为空
+    if "voice_url" not in column_names:
+        sync_conn.execute(text("ALTER TABLE cs_messages ADD COLUMN voice_url VARCHAR(500)"))
+    # 语音时长：新增于长按发送语音功能，允许为空
+    if "voice_duration" not in column_names:
+        sync_conn.execute(text("ALTER TABLE cs_messages ADD COLUMN voice_duration INTEGER"))
+
+
 async def init_db() -> None:
     """
     根据已定义的数据模型，在数据库中创建所有尚不存在的表。
@@ -299,7 +326,8 @@ async def init_db() -> None:
     - 后期表结构变更应使用 Alembic 迁移工具，避免直接改表造成数据丢失。
     - create_all 只会创建"不存在的表"，不会修改已存在的表结构；
       因此建表后额外调用 [_ensure_user_columns]、[_ensure_dish_columns]、
-      [_ensure_order_columns] 与 [_ensure_order_item_columns] 为旧库幂等补齐新增列。
+      [_ensure_order_columns]、[_ensure_order_item_columns] 与
+      [_ensure_cs_message_columns] 为旧库幂等补齐新增列。
       addresses 表由 create_all 自动创建，无需手动补列。
 
     实现要点：
@@ -326,3 +354,4 @@ async def init_db() -> None:
         await conn.run_sync(_ensure_dish_columns)
         await conn.run_sync(_ensure_order_columns)
         await conn.run_sync(_ensure_order_item_columns)
+        await conn.run_sync(_ensure_cs_message_columns)

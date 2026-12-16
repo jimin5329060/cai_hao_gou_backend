@@ -3,7 +3,7 @@
 ====================
 
 职责：
-    1. 用户端会话查询、历史消息分页、发送文本/图片/订单卡片、标记已读；
+    1. 用户端会话查询、历史消息分页、发送文本/图片/语音/订单卡片、标记已读；
     2. 管理端全部会话列表、历史消息、回复消息、关闭/重新打开会话；
     3. 消息落库后更新会话摘要与未读数，并通过 ws_manager 实时推送给对端；
     4. 组装带用户资料的会话返回体与带订单详情的消息返回体。
@@ -57,10 +57,12 @@ def _preview_text(payload: MessageCreate) -> str:
         payload: 发送消息请求体
 
     返回:
-        str: 文本消息截断原文 / [图片] / [订单卡片]
+        str: 文本消息截断原文 / [图片] / [语音] / [订单卡片]
     """
     if payload.msg_type == "image":
         return "[图片]"
+    if payload.msg_type == "voice":
+        return "[语音]"
     if payload.msg_type == "order":
         return "[订单卡片]"
     text = (payload.content or "").strip().replace("\n", " ")
@@ -337,6 +339,8 @@ async def send_user_message(
         msg_type=payload.msg_type,
         content=payload.content,
         image_url=payload.image_url,
+        voice_url=payload.voice_url,
+        voice_duration=payload.voice_duration,
         order_id=payload.order_id,
         client_msg_id=payload.client_msg_id,
         created_at=now,
@@ -482,6 +486,8 @@ async def send_admin_message(
         msg_type=payload.msg_type,
         content=payload.content,
         image_url=payload.image_url,
+        voice_url=payload.voice_url,
+        voice_duration=payload.voice_duration,
         order_id=payload.order_id,
         client_msg_id=payload.client_msg_id,
         created_at=now,

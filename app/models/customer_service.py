@@ -4,12 +4,13 @@
 
 两张表：
     cs_conversations  客服会话表：每个用户一条长期会话
-    cs_messages       客服消息表：文本 / 图片 / 订单卡片 / 系统消息
+    cs_messages       客服消息表：文本 / 图片 / 语音 / 订单卡片 / 系统消息
 
 设计要点：
     - 平台统一客服池：不区分客服账号，管理员都可查看和回复全部会话；
     - 每个用户只有一个长期会话（user_id 唯一），关闭后用户再发消息自动重新打开；
-    - 消息类型使用 msg_type 区分：text（文本）、image（图片）、order（订单卡片）；
+    - 消息类型使用 msg_type 区分：text（文本）、image（图片）、voice（语音）、
+      order（订单卡片）；
     - sender_type 区分 user（用户）、admin（管理员/客服）、system（系统消息）；
     - client_msg_id 用于客户端重试幂等去重；
     - 时间与现有订单表保持一致：数据库存 UTC 原始时间，Schema 返回时统一 +8 小时。
@@ -59,7 +60,7 @@ class Conversation(Base):
         DateTime, nullable=False, default=utcnow, index=True
     )
 
-    # 最近一条消息预览：用于会话列表展示（文本截断 / [图片] / [订单卡片]）
+    # 最近一条消息预览：用于会话列表展示（文本截断 / [图片] / [语音] / [订单卡片]）
     last_message_preview: Mapped[str] = mapped_column(
         String(200), nullable=False, default=""
     )
@@ -84,7 +85,7 @@ class Conversation(Base):
 
 
 class Message(Base):
-    """客服消息表：保存每一条文本、图片、订单卡片或系统消息。"""
+    """客服消息表：保存每一条文本、图片、语音、订单卡片或系统消息。"""
 
     __tablename__ = "cs_messages"
 
@@ -102,7 +103,7 @@ class Message(Base):
     # 发送方用户 id（管理员或用户主键；系统消息为空）
     sender_id: Mapped[int | None] = mapped_column(Integer)
 
-    # 消息类型：text 文本 / image 图片 / order 订单卡片
+    # 消息类型：text 文本 / image 图片 / voice 语音 / order 订单卡片
     msg_type: Mapped[str] = mapped_column(
         String(10), nullable=False, default="text"
     )
@@ -112,6 +113,12 @@ class Message(Base):
 
     # 图片地址：msg_type=image 时使用，复用对象存储返回的公开 URL
     image_url: Mapped[str | None] = mapped_column(String(500))
+
+    # 语音地址：msg_type=voice 时使用，复用对象存储返回的公开 URL
+    voice_url: Mapped[str | None] = mapped_column(String(500))
+
+    # 语音时长：msg_type=voice 时使用，单位秒（客户端上报并限制上限 60 秒）
+    voice_duration: Mapped[int | None] = mapped_column(Integer)
 
     # 订单 id：msg_type=order 时使用，返回消息时实时查询订单详情拼成卡片
     order_id: Mapped[int | None] = mapped_column(Integer)
