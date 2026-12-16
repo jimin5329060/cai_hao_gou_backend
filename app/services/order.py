@@ -10,8 +10,10 @@
     状态是否允许流转属于业务规则，应集中管理，接口层不应关心这些细节。
 """
 
+from datetime import datetime, timedelta, timezone
+
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud import address as crud_address
@@ -36,6 +38,40 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
 }
 
 
+def _beijing_order_date() -> str:
+    """返回北京时间当天日期字符串 YYYYMMDD，用于生成订单号前缀。"""
+    return (datetime.now(timezone.utc) + timedelta(hours=8)).strftime("%Y%m%d")
+
+
+async def _next_order_no(db: AsyncSession, day: str) -> str:
+    """
+    生成当天下一个订单号：日期前缀 + 当日序号（4 位起，超过 9999 自然变 5 位）。
+
+    数据库中 created_at 存 UTC，订单号日期统一按北京时间计算（与前端展示一致）。
+    查询同日已有订单号的最大序号后加 1；按长度倒序避免 10000（5 位）
+    被 9999（4 位）的字符串排序覆盖。order_no 上有唯一索引兜底。
+
+    Args:
+        db: 数据库会话
+        day: 北京时间当天日期字符串 YYYYMMDD
+
+    Returns:
+        str: 形如 202612160001 的订单号
+    """
+    result = await db.execute(
+        select(Order.order_no)
+        .where(Order.order_no.like(f"{day}%"))
+        .order_by(func.length(Order.order_no).desc(), Order.order_no.desc())
+        .limit(1)
+    )
+    latest = result.scalar_one_or_none()
+    sequence = 0
+    if latest and len(latest) > 8 and latest[8:].isdigit():
+        sequence = int(latest[8:])
+    # :04d 在序号超过 9999 时不会截断，自然得到 2026121610000
+    return f"{day}{sequence + 1:04d}"
+
+
 async def place_order(
     db: AsyncSession,
     user_id: int,
@@ -52,7 +88,8 @@ async def place_order(
         3. 若有菜品不存在或已下架 -> 400
         4. 逐条生成订单明细快照（名称、单价、数量），累加总价；
            对限库存菜品校验余量并扣减库存，同时在明细上标记是否扣过库存
-        5. 把收货人/电话/完整地址落成快照写入订单，生成订单并落库
+        5. 按北京时间当天日期生成订单号（如 202612160001），把收货人/电话/完整
+           地址落成快照写入订单，生成订单并落库
 
     库存规则：
         - dish.stock 为 None 表示不限库存：不校验、不扣减，明细标记 False；
@@ -107,6 +144,7 @@ async def place_order(
 
     # 创建订单主记录（状态默认 PENDING，支付默认 UNPAID）
     order = Order(
+        order_no=await _next_order_no(db, _beijing_order_date()),
         user_id=user_id,
         delivery_time=payload.delivery_time,
         remark=payload.remark,

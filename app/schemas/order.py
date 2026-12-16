@@ -90,6 +90,9 @@ class OrderOut(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    # 订单号：按北京时间当天日期 + 当日序号生成，如 202612160001。
+    # 旧库回填前可能为空，前端按兜底展示自增 id。
+    order_no: str | None = None
     id: int
     user_id: int
     total_amount: float

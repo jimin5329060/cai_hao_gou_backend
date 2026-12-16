@@ -17,6 +17,9 @@
       这样在 commit 之后仍可安全访问对象字段（如返回新增记录的 id）。
 """
 
+# 订单号回填：按北京时间把 UTC 创建时间换算成当天日期，再按同日顺序编号
+from datetime import datetime, timedelta
+
 # AsyncGenerator：用于标注"异步生成器"类型，get_db 是一个异步生成器函数
 from collections.abc import AsyncGenerator
 
@@ -151,7 +154,8 @@ def _ensure_order_columns(sync_conn: Connection) -> None:
     create_all 不会修改已有表结构，因此依次新增以下字段后，旧数据库需要补列：
         - cancel_reason：取消/拒单原因，允许为空（仅 CANCELLED 订单有值）；
         - shipping_receiver / shipping_phone / shipping_address：
-          收货地址快照，下单时冗余保存，非空但默认空串（兼容历史订单）。
+          收货地址快照，下单时冗余保存，非空但默认空串（兼容历史订单）；
+        - order_no：按北京时间当天日期 + 当日序号生成的订单号，旧库按创建时间回填。
 
     重复执行不会报错，SQLite 与 MySQL 均适用。
 
@@ -186,6 +190,73 @@ def _ensure_order_columns(sync_conn: Connection) -> None:
         sync_conn.execute(
             text("ALTER TABLE orders ADD COLUMN shipping_address TEXT NOT NULL DEFAULT ''")
         )
+
+    # ---- 订单号：新增于「按日期生成订单号」功能 ----
+    if "order_no" not in column_names:
+        # 旧库先加可空列，下面按北京时间创建日期回填当日序号
+        sync_conn.execute(text("ALTER TABLE orders ADD COLUMN order_no VARCHAR(20)"))
+
+    def beijing_day(value: object) -> str | None:
+        """把数据库里的 UTC 创建时间换算成北京时间日期字符串 YYYYMMDD。"""
+        created: datetime | None = None
+        if isinstance(value, datetime):
+            created = value
+        elif isinstance(value, str):
+            raw = value.strip().replace("T", " ")
+            try:
+                created = datetime.fromisoformat(raw)
+            except ValueError:
+                try:
+                    created = datetime.strptime(raw[:19], "%Y-%m-%d %H:%M:%S")
+                except ValueError:
+                    created = None
+        if created is None:
+            return None
+        # 数据库存 UTC，北京时间 = UTC + 8 小时（与 OrderOut 的时间换算口径一致）
+        return (created + timedelta(hours=8)).strftime("%Y%m%d")
+
+    # 已有订单号时以其最大序号为起点，避免回填/新单与历史编号冲突
+    daily_sequences: dict[str, int] = {}
+    existing_rows = sync_conn.execute(
+        text("SELECT order_no FROM orders WHERE order_no IS NOT NULL AND order_no != ''")
+    ).fetchall()
+    for (raw_no,) in existing_rows:
+        no = str(raw_no)
+        if len(no) > 8 and no[:8].isdigit() and no[8:].isdigit():
+            day = no[:8]
+            daily_sequences[day] = max(
+                daily_sequences.get(day, 0), int(no[8:])
+            )
+
+    # 历史订单按北京时间日期分组，按创建时间/自增 id 顺序依次为 0001、0002…
+    rows = sync_conn.execute(
+        text(
+            "SELECT id, created_at FROM orders "
+            "WHERE order_no IS NULL OR order_no = '' "
+            "ORDER BY created_at ASC, id ASC"
+        )
+    ).fetchall()
+    for order_id, created_at in rows:
+        day = beijing_day(created_at) or (
+            datetime.utcnow() + timedelta(hours=8)
+        ).strftime("%Y%m%d")
+        next_seq = daily_sequences.get(day, 0) + 1
+        daily_sequences[day] = next_seq
+        # :04d 在序号超过 9999 时自然变成 5 位（如 10000）
+        sync_conn.execute(
+            text("UPDATE orders SET order_no = :no WHERE id = :id"),
+            {"no": f"{day}{next_seq:04d}", "id": order_id},
+        )
+
+    # 旧库的 ALTER TABLE 无法直接带 UNIQUE，回填完成后手动补唯一索引（幂等）
+    index_names = {idx["name"] for idx in inspector.get_indexes("orders")}
+    if "ix_orders_order_no" not in index_names:
+        try:
+            sync_conn.execute(
+                text("CREATE UNIQUE INDEX ix_orders_order_no ON orders (order_no)")
+            )
+        except Exception:  # noqa: BLE001 历史脏数据重复时不阻断启动，后续按日志排查
+            pass
 
 
 def _ensure_order_item_columns(sync_conn: Connection) -> None:
@@ -244,6 +315,8 @@ async def init_db() -> None:
     import app.models.cart  # noqa: F401
     # 收货地址表：新增于地址管理功能，create_all 会据此自动建 addresses 表
     import app.models.address  # noqa: F401
+    # 客服即时通信表：会话 cs_conversations 与消息 cs_messages，由 create_all 自动建表
+    import app.models.customer_service  # noqa: F401
 
     # 在异步连接上以同步方式执行建表操作
     async with engine.begin() as conn:

@@ -14,6 +14,8 @@ from app.api.v1 import (
     admin_orders,
     agreements,
     auth,
+    customer_service,
+    customer_service_ws,
     user_addresses,
     user_cart,
     user_dishes,
@@ -39,3 +41,8 @@ api_router.include_router(admin_dishes.router)
 api_router.include_router(user_orders.router)
 # 管理端订单（列表、详情、改状态）
 api_router.include_router(admin_orders.router)
+# 客服即时通信（用户端会话/消息/上传 + 管理端工作台接口）
+api_router.include_router(customer_service.router)
+api_router.include_router(customer_service.admin_router)
+# 客服 WebSocket 实时推送（心跳 + 消息/会话事件，需先用 /ws-ticket 领取短时票据）
+api_router.include_router(customer_service_ws.router)

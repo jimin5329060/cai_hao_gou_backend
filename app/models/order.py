@@ -30,6 +30,14 @@ class Order(Base):
     # 主键
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
 
+    # 订单号：按北京时间当天日期 + 4 位当日序号生成，如 202612160001；
+    # 当日序号超过 9999 时自然扩展为 5 位（2026121610000）。
+    # 单独持久化而不由自增 id 推导，保证跨用户/跨删单时序号仍按当天连续。
+    # 旧库先补列并回填，因此允许为空；历史数据回填后与新订单一致。
+    order_no: Mapped[str | None] = mapped_column(
+        String(20), nullable=True, index=True, unique=True
+    )
+
     # 下单用户 id，外键关联 users.id，加索引便于按用户查订单
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id"), nullable=False, index=True

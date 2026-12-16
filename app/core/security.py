@@ -182,3 +182,68 @@ async def get_current_admin(current_user: User = Depends(get_current_user)) -> U
     if current_user.role != "admin":
         raise HTTPException(status_code=403, detail="需要管理员权限")
     return current_user
+
+
+# 客服 WebSocket 短时票据用途标识：与普通登录 access_token 隔离，不能互相冒用
+CS_WS_TICKET_PURPOSE = "customer_service_ws"
+
+# 客服 WebSocket 票据有效期（秒）：连接前临时签发，短时有效降低泄露风险
+CS_WS_TICKET_EXPIRE_SECONDS = 60
+
+
+def create_cs_ws_ticket(user_id: int, role: str) -> str:
+    """
+    签发客服 WebSocket 短时连接票据。
+
+    浏览器 WebSocket 无法自定义 Authorization 请求头；为避免把长期有效的登录 token
+    放进 URL 查询串被日志记录，客户端先通过带鉴权头的 REST 接口领取一个 60 秒有效的
+    短时票据，再用于建立 WebSocket 连接。票据载荷带 purpose 字段，只能在客服 WS
+    握手时校验通过，不能当作普通接口的 access_token 使用。
+
+    Args:
+        user_id: 当前登录用户（或管理员）主键 id
+        role: 用户角色：user / admin
+
+    Returns:
+        str: 编码后的短时 JWT 票据
+    """
+    expire = datetime.now(timezone.utc) + timedelta(
+        seconds=CS_WS_TICKET_EXPIRE_SECONDS
+    )
+    payload = {
+        "sub": str(user_id),
+        "role": role,
+        "purpose": CS_WS_TICKET_PURPOSE,
+        "exp": expire,
+    }
+    return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+
+
+def decode_cs_ws_ticket(ticket: str) -> tuple[int, str] | None:
+    """
+    校验并解析客服 WebSocket 短时票据。
+
+    Args:
+        ticket: 客户端连接 WS 时携带的票据字符串
+
+    Returns:
+        tuple[int, str] | None: 校验通过返回 (user_id, role)，失败返回 None
+    """
+    if not ticket:
+        return None
+    try:
+        payload = jwt.decode(
+            ticket,
+            settings.JWT_SECRET,
+            algorithms=[settings.JWT_ALGORITHM],
+        )
+        # 必须带正确的 purpose，防止普通 access_token 直接当 WS 票据使用
+        if payload.get("purpose") != CS_WS_TICKET_PURPOSE:
+            return None
+        user_id = int(payload.get("sub", ""))
+        role = str(payload.get("role", ""))
+        if role not in {"user", "admin"}:
+            return None
+        return user_id, role
+    except (jwt.PyJWTError, ValueError, TypeError):
+        return None
